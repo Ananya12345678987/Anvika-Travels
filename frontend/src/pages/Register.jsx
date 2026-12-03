@@ -4,21 +4,24 @@ import { ImagePlus } from "lucide-react";
 import Button from "../components/Button";
 import Logo from "../components/Logo";
 import { useApp } from "../context/AppContext";
+import { api } from "../utils/api";
 
 const inputClass =
   "w-full bg-paper border border-line rounded-xl px-4 py-3 text-sm focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-400/20 transition-shadow";
 
 export default function Register() {
   const navigate = useNavigate();
-  const { login, showToast } = useApp();
+  const { register, updateProfile, showToast } = useApp();
+  const [busy, setBusy] = useState(false);
   const fileRef = useRef(null);
   const [avatar, setAvatar] = useState("");
+  const [avatarFile, setAvatarFile] = useState(null);
   const [form, setForm] = useState({ name: "", email: "", password: "", confirm: "", location: "" });
   const [errors, setErrors] = useState({});
 
   const set = (key) => (e) => setForm({ ...form, [key]: e.target.value });
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     const errs = {};
     if (!form.name.trim()) errs.name = "Tell us your name.";
@@ -27,9 +30,35 @@ export default function Register() {
     if (form.confirm !== form.password) errs.confirm = "Passwords don't match.";
     setErrors(errs);
     if (Object.keys(errs).length > 0) return;
-    login();
-    showToast("Account created — welcome to Travel Diaries!");
-    navigate("/");
+
+    setBusy(true);
+    try {
+      let avatarUrl = "";
+      // Uploading needs a login token, which doesn't exist yet. So we create the
+      // account first, then upload the photo and save it on the profile.
+      await register({
+        name: form.name.trim(),
+        email: form.email.trim(),
+        password: form.password,
+        location: form.location.trim(),
+      });
+      if (avatarFile) {
+        try {
+          const body = new FormData();
+          body.append("image", avatarFile);
+          avatarUrl = (await api.post("/upload/single", body)).url;
+          await updateProfile({ avatar: avatarUrl });
+        } catch {
+          showToast("Account created, but the photo couldn't be uploaded.", "info");
+        }
+      }
+      showToast("Account created. Welcome to Travel Diaries!");
+      navigate("/", { replace: true });
+    } catch (err) {
+      setErrors({ form: err.message });
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -57,6 +86,7 @@ export default function Register() {
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (!file) return;
+                setAvatarFile(file);
                 const reader = new FileReader();
                 reader.onload = () => setAvatar(reader.result);
                 reader.readAsDataURL(file);
@@ -90,8 +120,9 @@ export default function Register() {
               {errors.confirm && <p className="text-xs text-clay-500 mt-1">{errors.confirm}</p>}
             </div>
           </div>
-          <Button type="submit" variant="primary" className="w-full mt-2">
-            Start Your Journey
+          {errors.form && <p className="text-sm text-clay-500">{errors.form}</p>}
+          <Button type="submit" variant="primary" className="w-full mt-2" disabled={busy}>
+            {busy ? "Creating your account..." : "Start Your Journey"}
           </Button>
         </form>
 

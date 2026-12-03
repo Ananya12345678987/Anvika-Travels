@@ -1,5 +1,5 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import Button from "../components/Button";
 import Logo from "../components/Logo";
 import { useApp } from "../context/AppContext";
@@ -9,21 +9,31 @@ const inputClass =
 
 export default function Login() {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login, showToast } = useApp();
+  const [busy, setBusy] = useState(false);
+  const redirectTo = location.state?.from || "/";
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
 
-  const submit = (e) => {
+  const submit = async (e) => {
     e.preventDefault();
     if (!email.trim() || !password.trim()) {
       setError("Enter both your email and password to continue.");
       return;
     }
     setError("");
-    login();
-    showToast("Welcome back!");
-    navigate("/");
+    setBusy(true);
+    try {
+      await login(email.trim(), password);
+      showToast("Welcome back!");
+      navigate(redirectTo, { replace: true });
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setBusy(false);
+    }
   };
 
   return (
@@ -56,15 +66,15 @@ export default function Login() {
             <div>
               <div className="flex items-center justify-between mb-1.5">
                 <label className="text-sm font-medium text-ink/80">Password</label>
-                <button type="button" onClick={() => showToast("Password reset link sent", "info")} className="text-xs text-teal-600 hover:text-teal-700">
+                <button type="button" onClick={() => showToast("Password reset isn't available yet.", "info")} className="text-xs text-teal-600 hover:text-teal-700">
                   Forgot password?
                 </button>
               </div>
               <input type="password" className={inputClass} value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
             </div>
             {error && <p className="text-sm text-clay-500">{error}</p>}
-            <Button type="submit" variant="primary" className="w-full mt-2">
-              Login
+            <Button type="submit" variant="primary" className="w-full mt-2" disabled={busy}>
+              {busy ? "Logging in..." : "Login"}
             </Button>
           </form>
 
@@ -77,11 +87,7 @@ export default function Login() {
           <Button
             variant="secondary"
             className="w-full"
-            onClick={() => {
-              login();
-              showToast("Signed in with Google");
-              navigate("/");
-            }}
+            onClick={() => showToast("Google sign-in isn't set up yet. Please use email.", "info")}
           >
             Continue with Google
           </Button>
