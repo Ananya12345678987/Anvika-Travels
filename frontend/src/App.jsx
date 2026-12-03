@@ -2,6 +2,7 @@ import React from "react";
 import { Routes, Route } from "react-router-dom";
 import MainLayout from "./layouts/MainLayout";
 import ScrollToTop from "./components/ScrollToTop";
+import RequireAuth from "./components/RequireAuth";
 import Home from "./pages/Home";
 import Explore from "./pages/Explore";
 import Destinations from "./pages/Destinations";
@@ -26,9 +27,9 @@ export default function App() {
           <Route path="/explore" element={<Explore />} />
           <Route path="/destinations" element={<Destinations />} />
           <Route path="/diary/:id" element={<DiaryDetails />} />
-          <Route path="/create" element={<CreateDiary />} />
-          <Route path="/my-diaries" element={<MyDiaries />} />
-          <Route path="/saved" element={<Saved />} />
+          <Route path="/create" element={<RequireAuth><CreateDiary /></RequireAuth>} />
+          <Route path="/my-diaries" element={<RequireAuth><MyDiaries /></RequireAuth>} />
+          <Route path="/saved" element={<RequireAuth><Saved /></RequireAuth>} />
           <Route path="/profile/:username" element={<Profile />} />
           <Route path="/login" element={<Login />} />
           <Route path="/register" element={<Register />} />

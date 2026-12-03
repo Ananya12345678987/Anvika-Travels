@@ -1,159 +1,250 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from "react";
-import { useLocalStorage } from "../hooks/useLocalStorage";
-import { diaries as seedDiaries } from "../data/diaries";
-import { initialComments } from "../data/comments";
-import { currentUser } from "../data/users";
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
+import { api, getToken, setToken } from "../utils/api";
+import { GUEST, normalizeDiary, normalizeUser } from "../utils/mappers";
 
 const AppContext = createContext(null);
 
 let toastId = 0;
 
+// Add the id to the list if missing, remove it if present.
+const flipId = (list, id) => {
+  const ids = (list || []).map(String);
+  return ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+};
+
 export function AppProvider({ children }) {
-  const [isAuthed, setIsAuthed] = useLocalStorage("td_authed", false);
-  const [likedIds, setLikedIds] = useLocalStorage("td_liked", []);
-  const [savedIds, setSavedIds] = useLocalStorage("td_saved", []);
-  const [followingIds, setFollowingIds] = useLocalStorage("td_following", []);
-  const [comments, setComments] = useLocalStorage("td_comments", initialComments);
-  const [myDiaries, setMyDiaries] = useLocalStorage("td_my_diaries", []);
+  const [user, setUser] = useState(null);
+  const [authLoading, setAuthLoading] = useState(Boolean(getToken()));
+  const [followingIds, setFollowingIds] = useState([]);
+
+  // Raw documents exactly as the backend sends them. Everything the UI shows
+  // (allDiaries, likedIds...) is derived from these below.
+  const [rawDiaries, setRawDiaries] = useState([]);
+  const [rawMine, setRawMine] = useState([]);
+  const [diariesLoading, setDiariesLoading] = useState(true);
+
   const [toasts, setToasts] = useState([]);
 
+  /* ---------- toasts ---------- */
   const showToast = useCallback((message, type = "success") => {
     const id = ++toastId;
     setToasts((t) => [...t, { id, message, type }]);
-    setTimeout(() => {
-      setToasts((t) => t.filter((toast) => toast.id !== id));
-    }, 3200);
+    setTimeout(() => setToasts((t) => t.filter((toast) => toast.id !== id)), 3200);
   }, []);
 
   const dismissToast = useCallback((id) => {
     setToasts((t) => t.filter((toast) => toast.id !== id));
   }, []);
 
+  /* ---------- auth ---------- */
+  const loadMe = useCallback(async () => {
+    try {
+      const me = await api.get("/auth/me");
+      setUser(normalizeUser(me));
+      setFollowingIds((me.following || []).map(String));
+    } catch {
+      // Token missing, expired or invalid: treat as logged out.
+      setToken(null);
+      setUser(null);
+      setFollowingIds([]);
+    } finally {
+      setAuthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (getToken()) loadMe();
+  }, [loadMe]);
+
+  const login = useCallback(
+    async (email, password) => {
+      const res = await api.post("/auth/login", { email, password });
+      setToken(res.token);
+      await loadMe();
+    },
+    [loadMe]
+  );
+
+  const register = useCallback(
+    async (payload) => {
+      const res = await api.post("/auth/register", payload);
+      setToken(res.token);
+      await loadMe();
+    },
+    [loadMe]
+  );
+
+  const logout = useCallback(() => {
+    setToken(null);
+    setUser(null);
+    setFollowingIds([]);
+    setRawMine([]);
+    showToast("You've been logged out", "info");
+  }, [showToast]);
+
+  const updateProfile = useCallback(async (changes) => {
+    const me = await api.put("/users/me", changes);
+    setUser(normalizeUser(me));
+    return me;
+  }, []);
+
+  /* ---------- diaries ---------- */
+  const loadDiaries = useCallback(async () => {
+    try {
+      setRawDiaries(await api.get("/diaries"));
+    } catch (err) {
+      console.error("Could not load diaries:", err.message);
+    } finally {
+      setDiariesLoading(false);
+    }
+  }, []);
+
+  const loadMine = useCallback(async () => {
+    try {
+      setRawMine(await api.get("/diaries/mine"));
+    } catch (err) {
+      console.error("Could not load your diaries:", err.message);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadDiaries();
+  }, [loadDiaries]);
+
+  useEffect(() => {
+    if (user) loadMine();
+    else setRawMine([]);
+  }, [user, loadMine]);
+
+  const myId = user?.id;
+
+  const allDiaries = useMemo(() => rawDiaries.map((d) => normalizeDiary(d, myId)), [rawDiaries, myId]);
+  const myDiaries = useMemo(() => rawMine.map((d) => normalizeDiary(d, myId)), [rawMine, myId]);
+
+  const likedIds = useMemo(
+    () => (myId ? rawDiaries.filter((d) => (d.likes || []).map(String).includes(myId)).map((d) => d._id) : []),
+    [rawDiaries, myId]
+  );
+  const savedIds = useMemo(
+    () => (myId ? rawDiaries.filter((d) => (d.saves || []).map(String).includes(myId)).map((d) => d._id) : []),
+    [rawDiaries, myId]
+  );
+
+  // Optimistic toggle: update the screen immediately, undo if the server says no.
+  const toggleOnDiary = useCallback(
+    async (diaryId, field, endpoint) => {
+      const flip = () =>
+        setRawDiaries((prev) =>
+          prev.map((d) => (d._id === diaryId ? { ...d, [field]: flipId(d[field], myId) } : d))
+        );
+      flip();
+      try {
+        await api.post(`/diaries/${diaryId}/${endpoint}`);
+        return true;
+      } catch (err) {
+        flip();
+        showToast(err.message, "info");
+        return false;
+      }
+    },
+    [myId, showToast]
+  );
+
   const toggleLike = useCallback(
     (diaryId) => {
-      setLikedIds((prev) =>
-        prev.includes(diaryId) ? prev.filter((id) => id !== diaryId) : [...prev, diaryId]
-      );
+      if (!user) return showToast("Log in to like stories", "info");
+      return toggleOnDiary(diaryId, "likes", "like");
     },
-    [setLikedIds]
+    [user, toggleOnDiary, showToast]
   );
 
   const toggleSave = useCallback(
-    (diaryId) => {
-      setSavedIds((prev) => {
-        const isSaved = prev.includes(diaryId);
-        showToast(isSaved ? "Removed from Saved" : "Saved to your collection", "info");
-        return isSaved ? prev.filter((id) => id !== diaryId) : [...prev, diaryId];
-      });
+    async (diaryId) => {
+      if (!user) return showToast("Log in to save stories", "info");
+      const wasSaved = savedIds.includes(diaryId);
+      const ok = await toggleOnDiary(diaryId, "saves", "save");
+      if (ok) showToast(wasSaved ? "Removed from Saved" : "Saved to your collection", "info");
     },
-    [setSavedIds, showToast]
+    [user, savedIds, toggleOnDiary, showToast]
   );
 
   const toggleFollow = useCallback(
-    (userId) => {
-      setFollowingIds((prev) =>
-        prev.includes(userId) ? prev.filter((id) => id !== userId) : [...prev, userId]
-      );
+    async (userId) => {
+      if (!user) return showToast("Log in to follow travelers", "info");
+      const was = followingIds.includes(userId);
+      setFollowingIds((p) => (was ? p.filter((x) => x !== userId) : [...p, userId]));
+      try {
+        await api.post(`/users/${userId}/follow`);
+      } catch (err) {
+        setFollowingIds((p) => (was ? [...p, userId] : p.filter((x) => x !== userId)));
+        showToast(err.message, "info");
+      }
     },
-    [setFollowingIds]
+    [user, followingIds, showToast]
   );
 
-  const addComment = useCallback(
-    (diaryId, text) => {
-      const newComment = {
-        id: `local-${Date.now()}`,
-        userId: "me",
-        text,
-        time: "Just now",
-        likes: 0,
-      };
-      setComments((prev) => ({
-        ...prev,
-        [diaryId]: [...(prev[diaryId] || []), newComment],
-      }));
-      return newComment;
+  const createDiary = useCallback(
+    async (payload) => {
+      const diary = await api.post("/diaries", payload);
+      await Promise.all([loadMine(), loadDiaries()]);
+      return diary;
     },
-    [setComments]
+    [loadMine, loadDiaries]
   );
 
-  const login = useCallback(() => {
-    setIsAuthed(true);
-  }, [setIsAuthed]);
-
-  const logout = useCallback(() => {
-    setIsAuthed(false);
-  }, [setIsAuthed]);
-
-  const saveDiaryDraft = useCallback(
-    (draft) => {
-      setMyDiaries((prev) => {
-        const existingIndex = prev.findIndex((d) => d.id === draft.id);
-        const record = { ...draft, status: draft.status || "draft", updatedAt: new Date().toISOString() };
-        if (existingIndex >= 0) {
-          const next = [...prev];
-          next[existingIndex] = record;
-          return next;
-        }
-        return [...prev, record];
-      });
+  const updateDiary = useCallback(
+    async (id, payload) => {
+      const diary = await api.put(`/diaries/${id}`, payload);
+      await Promise.all([loadMine(), loadDiaries()]);
+      return diary;
     },
-    [setMyDiaries]
+    [loadMine, loadDiaries]
   );
 
-  const deleteMyDiary = useCallback(
-    (id) => {
-      setMyDiaries((prev) => prev.filter((d) => d.id !== id));
+  const deleteDiary = useCallback(
+    async (id) => {
+      await api.delete(`/diaries/${id}`);
+      setRawMine((p) => p.filter((d) => d._id !== id));
+      setRawDiaries((p) => p.filter((d) => d._id !== id));
       showToast("Diary deleted", "info");
     },
-    [setMyDiaries, showToast]
+    [showToast]
   );
-
-  const allDiaries = useMemo(() => {
-    const published = myDiaries.filter((d) => d.status === "published");
-    return [...published, ...seedDiaries];
-  }, [myDiaries]);
 
   const value = useMemo(
     () => ({
-      isAuthed,
+      // auth
+      isAuthed: Boolean(user),
+      authLoading,
+      currentUser: user || GUEST,
       login,
+      register,
       logout,
-      currentUser,
+      updateProfile,
+      // diaries
+      allDiaries,
+      myDiaries,
+      diariesLoading,
+      reloadDiaries: loadDiaries,
       likedIds,
       savedIds,
       followingIds,
       toggleLike,
       toggleSave,
       toggleFollow,
-      comments,
-      addComment,
-      myDiaries,
-      saveDiaryDraft,
-      deleteMyDiary,
-      allDiaries,
+      createDiary,
+      updateDiary,
+      deleteDiary,
+      // toasts
       toasts,
       showToast,
       dismissToast,
     }),
     [
-      isAuthed,
-      login,
-      logout,
-      likedIds,
-      savedIds,
-      followingIds,
-      toggleLike,
-      toggleSave,
-      toggleFollow,
-      comments,
-      addComment,
-      myDiaries,
-      saveDiaryDraft,
-      deleteMyDiary,
-      allDiaries,
-      toasts,
-      showToast,
-      dismissToast,
+      user, authLoading, login, register, logout, updateProfile,
+      allDiaries, myDiaries, diariesLoading, loadDiaries, likedIds, savedIds, followingIds,
+      toggleLike, toggleSave, toggleFollow, createDiary, updateDiary, deleteDiary,
+      toasts, showToast, dismissToast,
     ]
   );
 
