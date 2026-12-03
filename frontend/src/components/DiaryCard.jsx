@@ -9,7 +9,8 @@ import { getUserById, currentUser } from "../data/users";
 export default function DiaryCard({ diary, index = 0 }) {
   const author = getUserById(diary.authorId) || currentUser;
   const height = diary.coverHeight || 320;
-
+const FALLBACK_IMG =
+  "https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=1200&auto=format&fit=crop";
   return (
     <motion.article
       initial={{ opacity: 0, y: 18 }}
@@ -24,11 +25,15 @@ export default function DiaryCard({ diary, index = 0 }) {
           style={{ aspectRatio: `4 / ${height / 100}` }}
         >
           <img
-            src={diary.coverImage}
-            alt={diary.title}
-            loading="lazy"
-            className="absolute inset-0 w-full h-full object-cover transition-transform duration-700 ease-out group-hover:scale-[1.06]"
-          />
+  src={diary.coverImage}
+  alt={diary.title}
+  loading="lazy"
+  onError={(e) => {
+    e.currentTarget.onerror = null;
+    e.currentTarget.src = FALLBACK_IMG;
+  }}
+  className="absolute inset-0 w-full h-full object-cover ..."
+/>
           <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/0 to-black/0 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
 
           <div className="absolute top-3 right-3 opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 transition-all duration-300">
