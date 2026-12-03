@@ -18,6 +18,12 @@ const diarySchema = new mongoose.Schema(
     author: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
     coverImage: { type: String, default: "" },
     excerpt: { type: String, default: "" },
+    story: { type: String, default: "" },
+    gallery: [String],
+    coverHeight: { type: Number, default: 340 },
+    publishedAt: String,
+    baseLikes: { type: Number, default: 0 }, // seed data only
+    baseSaves: { type: Number, default: 0 }, // seed data only
     travelDates: {
       start: String,
       end: String,

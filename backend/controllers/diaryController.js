@@ -1,23 +1,42 @@
+import mongoose from "mongoose";
 import Diary from "../models/Diary.js";
 
+const AUTHOR_FIELDS = "name username avatar";
+
+// Only these fields may be set by a client. Everything else (author, likes,
+// saves, views, baseLikes...) is controlled by the server.
+const EDITABLE_FIELDS = [
+  "title", "destination", "country", "coverImage", "coverHeight", "excerpt",
+  "story", "gallery", "travelDates", "duration", "tripType", "tags", "bestTime",
+  "places", "budget", "tips", "itinerary", "highlight", "days", "status",
+];
+
+const pickEditable = (body) =>
+  Object.fromEntries(EDITABLE_FIELDS.filter((k) => body[k] !== undefined).map((k) => [k, body[k]]));
+
+const validId = (id) => mongoose.isValidObjectId(id);
+
 export const getDiaries = async (req, res) => {
-  const diaries = await Diary.find({ status: "published" })
-    .populate("author", "name username avatar")
-    .sort("-createdAt");
+  const filter = { status: "published" };
+  if (req.query.author && validId(req.query.author)) filter.author = req.query.author;
+  const diaries = await Diary.find(filter).populate("author", AUTHOR_FIELDS).sort("-createdAt");
   res.json(diaries);
 };
 
 export const getDiaryById = async (req, res) => {
-  const diary = await Diary.findById(req.params.id).populate("author", "name username avatar location");
+  if (!validId(req.params.id)) return res.status(404).json({ message: "Diary not found" });
+  const diary = await Diary.findByIdAndUpdate(
+    req.params.id,
+    { $inc: { views: 1 } },
+    { new: true }
+  ).populate("author", `${AUTHOR_FIELDS} location`);
   if (!diary) return res.status(404).json({ message: "Diary not found" });
-  diary.views += 1;
-  await diary.save();
   res.json(diary);
 };
 
 export const createDiary = async (req, res) => {
   try {
-    const diary = await Diary.create({ ...req.body, author: req.userId });
+    const diary = await Diary.create({ ...pickEditable(req.body), author: req.userId });
     res.status(201).json(diary);
   } catch (err) {
     res.status(400).json({ message: err.message });
@@ -25,17 +44,23 @@ export const createDiary = async (req, res) => {
 };
 
 export const updateDiary = async (req, res) => {
-  const diary = await Diary.findById(req.params.id);
-  if (!diary) return res.status(404).json({ message: "Diary not found" });
-  if (diary.author.toString() !== req.userId) {
-    return res.status(403).json({ message: "Not your diary" });
+  try {
+    if (!validId(req.params.id)) return res.status(404).json({ message: "Diary not found" });
+    const diary = await Diary.findById(req.params.id);
+    if (!diary) return res.status(404).json({ message: "Diary not found" });
+    if (diary.author.toString() !== req.userId) {
+      return res.status(403).json({ message: "Not your diary" });
+    }
+    Object.assign(diary, pickEditable(req.body));
+    await diary.save();
+    res.json(diary);
+  } catch (err) {
+    res.status(400).json({ message: err.message });
   }
-  Object.assign(diary, req.body);
-  await diary.save();
-  res.json(diary);
 };
 
 export const deleteDiary = async (req, res) => {
+  if (!validId(req.params.id)) return res.status(404).json({ message: "Diary not found" });
   const diary = await Diary.findById(req.params.id);
   if (!diary) return res.status(404).json({ message: "Diary not found" });
   if (diary.author.toString() !== req.userId) {
@@ -46,34 +71,23 @@ export const deleteDiary = async (req, res) => {
 };
 
 export const getMyDiaries = async (req, res) => {
-  const diaries = await Diary.find({ author: req.userId }).sort("-createdAt");
+  const diaries = await Diary.find({ author: req.userId })
+    .populate("author", AUTHOR_FIELDS)
+    .sort("-createdAt");
   res.json(diaries);
 };
 
-export const toggleLike = async (req, res) => {
+const toggleInList = (field, countKey, flagKey) => async (req, res) => {
+  if (!validId(req.params.id)) return res.status(404).json({ message: "Diary not found" });
   const diary = await Diary.findById(req.params.id);
   if (!diary) return res.status(404).json({ message: "Diary not found" });
 
-  const alreadyLiked = diary.likes.includes(req.userId);
-  if (alreadyLiked) {
-    diary.likes.pull(req.userId);
-  } else {
-    diary.likes.push(req.userId);
-  }
+  const already = diary[field].some((id) => id.toString() === req.userId);
+  if (already) diary[field].pull(req.userId);
+  else diary[field].push(req.userId);
   await diary.save();
-  res.json({ likes: diary.likes.length, liked: !alreadyLiked });
+  res.json({ [countKey]: diary[field].length, [flagKey]: !already });
 };
 
-export const toggleSave = async (req, res) => {
-  const diary = await Diary.findById(req.params.id);
-  if (!diary) return res.status(404).json({ message: "Diary not found" });
-
-  const alreadySaved = diary.saves.includes(req.userId);
-  if (alreadySaved) {
-    diary.saves.pull(req.userId);
-  } else {
-    diary.saves.push(req.userId);
-  }
-  await diary.save();
-  res.json({ saves: diary.saves.length, saved: !alreadySaved });
-};
+export const toggleLike = toggleInList("likes", "likes", "liked");
+export const toggleSave = toggleInList("saves", "saves", "saved");

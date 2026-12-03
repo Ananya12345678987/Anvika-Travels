@@ -1,6 +1,8 @@
+import mongoose from "mongoose";
 import Comment from "../models/Comment.js";
 
 export const getCommentsForDiary = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.diaryId)) return res.json([]);
   const comments = await Comment.find({ diary: req.params.diaryId })
     .populate("author", "name username avatar")
     .sort("createdAt");
@@ -9,10 +11,15 @@ export const getCommentsForDiary = async (req, res) => {
 
 export const addComment = async (req, res) => {
   try {
+    const text = req.body.text?.trim();
+    if (!text) return res.status(400).json({ message: "Comment can't be empty" });
+    if (!mongoose.isValidObjectId(req.params.diaryId)) {
+      return res.status(404).json({ message: "Diary not found" });
+    }
     const comment = await Comment.create({
       diary: req.params.diaryId,
       author: req.userId,
-      text: req.body.text,
+      text,
     });
     const populated = await comment.populate("author", "name username avatar");
     res.status(201).json(populated);
@@ -22,6 +29,9 @@ export const addComment = async (req, res) => {
 };
 
 export const toggleCommentLike = async (req, res) => {
+  if (!mongoose.isValidObjectId(req.params.commentId)) {
+    return res.status(404).json({ message: "Comment not found" });
+  }
   const comment = await Comment.findById(req.params.commentId);
   if (!comment) return res.status(404).json({ message: "Comment not found" });
 
