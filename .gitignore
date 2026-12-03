@@ -5,3 +5,10 @@ node_modules/
 dist/
 build/
 .vite/
+# Uploaded images (kept on the server, not in git)
+backend/uploads/
+# One-off helper scripts that may contain emails or passwords
+backend/reset-password.js
+backend/list-users.js
+backend/test-upload.js
+backend/test-image.jpg
