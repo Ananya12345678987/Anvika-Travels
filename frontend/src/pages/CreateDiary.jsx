@@ -1,16 +1,15 @@
-import React, { useRef, useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { motion, AnimatePresence } from "framer-motion";
+import React, { useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import { motion } from "framer-motion";
 import {
   ImagePlus, X, Plus, Bold, Italic, Heading2, Quote, Image as ImageIcon,
-  CheckCircle2, GripVertical,
+  CheckCircle2, GripVertical, ArrowLeft, ArrowRight, Star,
 } from "lucide-react";
 import Button from "../components/Button";
 import { useApp } from "../context/AppContext";
+import { api } from "../utils/api";
+import { storedPath } from "../utils/mappers";
 import { TRIP_TYPES } from "../components/FilterBar";
-
-const FALLBACK_COVER =
-  "https://images.unsplash.com/photo-1476514525535-07fb3b4ae5f1?w=1200&auto=format&fit=crop";
 
 function Section({ title, subtitle, children }) {
   return (
@@ -34,9 +33,14 @@ function Field({ label, children }) {
 const inputClass =
   "w-full bg-paper border border-line rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:border-teal-400 focus:ring-2 focus:ring-teal-400/20 transition-shadow";
 
+const COVER_HEIGHTS = [300, 340, 380, 420, 460];
+const EMPTY_BUDGET = { accommodation: "", food: "", transport: "", activities: "", other: "" };
+
 export default function CreateDiary() {
   const navigate = useNavigate();
-  const { saveDiaryDraft, showToast, isAuthed, login } = useApp();
+  const [searchParams] = useSearchParams();
+  const editId = searchParams.get("edit");
+  const { myDiaries, createDiary, updateDiary, showToast } = useApp();
 
   const [title, setTitle] = useState("");
   const [destination, setDestination] = useState("");
@@ -46,88 +50,96 @@ export default function CreateDiary() {
   const [tripType, setTripType] = useState("Solo");
   const [tags, setTags] = useState([]);
   const [tagInput, setTagInput] = useState("");
-  const [coverImage, setCoverImage] = useState("");
-  const [photos, setPhotos] = useState([]);
+  // cover = { file, url }: `file` is a new upload, `url` is a preview or an already-saved image
+  const [cover, setCover] = useState({ file: null, url: "" });
+  const [photos, setPhotos] = useState([]); // [{ id, file, url }]
   const [story, setStory] = useState("");
   const [days, setDays] = useState([{ id: 1, title: "", text: "" }]);
   const [places, setPlaces] = useState([]);
   const [placeInput, setPlaceInput] = useState("");
-  const [budget, setBudget] = useState({ accommodation: "", food: "", transport: "", activities: "", other: "" });
+  const [budget, setBudget] = useState(EMPTY_BUDGET);
   const [tips, setTips] = useState([]);
   const [tipInput, setTipInput] = useState("");
   const [bestTime, setBestTime] = useState("");
+
+  const [savedId, setSavedId] = useState(editId); // set once the diary exists on the server
+  const [busy, setBusy] = useState(false);
   const [published, setPublished] = useState(false);
   const [errors, setErrors] = useState({});
 
   const coverInputRef = useRef(null);
   const photosInputRef = useRef(null);
+  const prefilledFor = useRef(null);
 
-  const handleFileToDataUrl = (file, cb) => {
-    const reader = new FileReader();
-    reader.onload = () => cb(reader.result);
-    reader.readAsDataURL(file);
-  };
+  /* ---------- edit mode: fill the form from the existing diary ---------- */
+  const existing = editId ? myDiaries.find((d) => d.id === editId) : null;
+  useEffect(() => {
+    if (!existing || prefilledFor.current === existing.id) return;
+    prefilledFor.current = existing.id;
+    setTitle(existing.title || "");
+    setDestination(existing.destination || "");
+    setCountry(existing.country || "");
+    setStartDate(existing.travelDates?.start || "");
+    setEndDate(existing.travelDates?.end || "");
+    setTripType(existing.tripType || "Solo");
+    setTags(existing.tags || []);
+    setCover({ file: null, url: existing.coverImage || "" });
+    setPhotos((existing.gallery || []).map((url, i) => ({ id: `g${i}`, file: null, url })));
+    setStory(existing.story || "");
+    setDays(
+      existing.days?.length
+        ? existing.days.map((d, i) => ({ id: i + 1, title: d.title || "", text: d.text || "" }))
+        : [{ id: 1, title: "", text: "" }]
+    );
+    setPlaces(existing.places || []);
+    setBudget({ ...EMPTY_BUDGET, ...Object.fromEntries(Object.entries(existing.budget || {}).map(([k, v]) => [k, v || ""])) });
+    setTips(existing.tips || []);
+    setBestTime(existing.bestTime || "");
+  }, [existing]);
 
+  /* ---------- images ---------- */
   const onCoverSelect = (file) => {
-    if (!file) return;
-    handleFileToDataUrl(file, setCoverImage);
+    if (!file || !file.type.startsWith("image/")) return;
+    setCover({ file, url: URL.createObjectURL(file) });
   };
 
   const onPhotosSelect = (fileList) => {
-    Array.from(fileList).forEach((file) =>
-      handleFileToDataUrl(file, (url) => setPhotos((p) => [...p, { id: Date.now() + Math.random(), url }]))
-    );
+    const added = Array.from(fileList)
+      .filter((f) => f.type.startsWith("image/"))
+      .map((file) => ({ id: `${Date.now()}-${Math.random()}`, file, url: URL.createObjectURL(file) }));
+    setPhotos((p) => [...p, ...added]);
   };
 
+  const movePhoto = (index, dir) =>
+    setPhotos((p) => {
+      const next = [...p];
+      const target = index + dir;
+      if (target < 0 || target >= next.length) return p;
+      [next[index], next[target]] = [next[target], next[index]];
+      return next;
+    });
+
+  /* ---------- small list editors ---------- */
   const addTag = () => {
     const t = tagInput.trim().replace(/^#/, "");
     if (t && !tags.includes(t)) setTags([...tags, t]);
     setTagInput("");
   };
-
   const addPlace = () => {
     if (placeInput.trim()) setPlaces([...places, placeInput.trim()]);
     setPlaceInput("");
   };
-
   const addTip = () => {
     if (tipInput.trim()) setTips([...tips, tipInput.trim()]);
     setTipInput("");
   };
-
   const addDay = () => setDays((d) => [...d, { id: Date.now(), title: "", text: "" }]);
   const removeDay = (id) => setDays((d) => d.filter((day) => day.id !== id));
   const updateDay = (id, key, value) =>
     setDays((d) => d.map((day) => (day.id === id ? { ...day, [key]: value } : day)));
 
-  const buildDraft = (status) => ({
-    id: `local-${Date.now()}`,
-    title: title || "Untitled Journey",
-    destination: destination || "Somewhere",
-    country: country || "",
-    authorId: "me",
-    coverImage: coverImage || FALLBACK_COVER,
-    coverHeight: 340,
-    excerpt: story.slice(0, 140) || "A story still being written.",
-    publishedAt: new Date().toISOString().slice(0, 10),
-    travelDates: { start: startDate, end: endDate },
-    duration: startDate && endDate ? `${Math.max(1, Math.round((new Date(endDate) - new Date(startDate)) / 86400000))} days` : "",
-    tripType,
-    tags,
-    views: 0,
-    likes: 0,
-    saves: 0,
-    status,
-    bestTime,
-    places,
-    budget: Object.fromEntries(Object.entries(budget).map(([k, v]) => [k, Number(v) || 0])),
-    tips,
-    itinerary: days.map((d, i) => ({ day: i + 1, label: d.title || `Day ${i + 1}`, text: d.text })),
-    highlight: null,
-    days: days.map((d, i) => ({ day: i + 1, title: d.title || `Day ${i + 1}`, text: d.text, photos: [] })),
-  });
-
-  const validate = () => {
+  /* ---------- saving ---------- */
+  const validateForPublish = () => {
     const e = {};
     if (!title.trim()) e.title = "Give your story a title.";
     if (!destination.trim()) e.destination = "Where did you go?";
@@ -136,19 +148,106 @@ export default function CreateDiary() {
     return Object.keys(e).length === 0;
   };
 
-  const handleSaveDraft = () => {
-    saveDiaryDraft(buildDraft("draft"));
-    showToast("Draft saved");
+  // Uploads any new images first, then returns the data the backend expects.
+  const buildPayload = async (status) => {
+    let coverImage = storedPath(cover.url);
+    if (cover.file) {
+      const body = new FormData();
+      body.append("image", cover.file);
+      coverImage = (await api.post("/upload/single", body)).url;
+    }
+
+    const newFiles = photos.filter((p) => p.file);
+    let uploaded = [];
+    if (newFiles.length) {
+      const body = new FormData();
+      newFiles.forEach((p) => body.append("images", p.file));
+      uploaded = (await api.post("/upload/multiple", body)).urls;
+    }
+    let next = 0;
+    const gallery = photos.map((p) => (p.file ? uploaded[next++] : storedPath(p.url)));
+
+    const keptDays = days.filter((d) => d.title.trim() || d.text.trim());
+    const diffDays =
+      startDate && endDate ? Math.max(1, Math.round((new Date(endDate) - new Date(startDate)) / 86400000) + 1) : null;
+    const firstText = story.trim() || keptDays.find((d) => d.text.trim())?.text.trim() || "";
+
+    return {
+      title: title.trim() || "Untitled Journey",
+      destination: destination.trim() || "Somewhere",
+      country: country.trim(),
+      travelDates: { start: startDate, end: endDate },
+      duration: diffDays ? `${diffDays} day${diffDays > 1 ? "s" : ""}` : "",
+      tripType,
+      tags,
+      coverImage,
+      coverHeight: COVER_HEIGHTS[title.length % COVER_HEIGHTS.length],
+      gallery,
+      story: story.trim(),
+      excerpt: firstText.slice(0, 140) || "A story still being written.",
+      bestTime: bestTime.trim(),
+      places,
+      budget: Object.fromEntries(Object.entries(budget).map(([k, v]) => [k, Number(v) || 0])),
+      tips,
+      itinerary: keptDays.map((d, i) => ({ day: i + 1, label: d.title || `Day ${i + 1}`, text: d.text })),
+      days: keptDays.map((d, i) => ({ day: i + 1, title: d.title || `Day ${i + 1}`, text: d.text, photos: [] })),
+      status,
+    };
   };
 
-  const handlePublish = () => {
-    if (!isAuthed) login();
-    if (!validate()) {
+  // Creates the diary the first time, updates it afterwards.
+  const save = async (status) => {
+    const payload = await buildPayload(status);
+    if (savedId) {
+      await updateDiary(savedId, payload);
+      return savedId;
+    }
+    const created = await createDiary(payload);
+    setSavedId(created._id);
+    return created._id;
+  };
+
+  const handleSaveDraft = async () => {
+    setBusy(true);
+    try {
+      await save("draft");
+      showToast("Draft saved");
+    } catch (err) {
+      showToast(err.message, "info");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // Editing a published story must never quietly turn it back into a draft.
+  const keepStatus = existing?.status === "published" ? "published" : "draft";
+
+  const handlePreview = async () => {
+    setBusy(true);
+    try {
+      const id = await save(keepStatus);
+      navigate(`/diary/${id}`);
+    } catch (err) {
+      showToast(err.message, "info");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handlePublish = async () => {
+    if (!validateForPublish()) {
       showToast("A few details are missing", "info");
       return;
     }
-    saveDiaryDraft(buildDraft("published"));
-    setPublished(true);
+    setBusy(true);
+    try {
+      await save("published");
+      setPublished(true);
+    } catch (err) {
+      showToast(err.message, "info");
+    } finally {
+      setBusy(false);
+    }
   };
 
   if (published) {
@@ -166,8 +265,8 @@ export default function CreateDiary() {
             <Button variant="secondary" onClick={() => navigate("/my-diaries")}>
               View My Diaries
             </Button>
-            <Button variant="primary" onClick={() => navigate("/explore")}>
-              Explore More Stories
+            <Button variant="primary" onClick={() => navigate(`/diary/${savedId}`)}>
+              Read It
             </Button>
           </div>
         </motion.div>
@@ -177,7 +276,9 @@ export default function CreateDiary() {
 
   return (
     <div className="max-w-3xl mx-auto px-5 sm:px-8 py-14">
-      <h1 className="font-display text-4xl sm:text-5xl text-ink">Tell us about your journey</h1>
+      <h1 className="font-display text-4xl sm:text-5xl text-ink">
+        {editId ? "Edit your story" : "Tell us about your journey"}
+      </h1>
       <p className="text-muted mt-3 text-lg mb-10">
         Turn your memories into a story someone else can experience.
       </p>
@@ -198,11 +299,11 @@ export default function CreateDiary() {
             <Field label="Country">
               <input className={inputClass} value={country} onChange={(e) => setCountry(e.target.value)} placeholder="India" />
             </Field>
-            <Field label="Travel dates — start">
+            <Field label="Travel dates: start">
               <input type="date" className={inputClass} value={startDate} onChange={(e) => setStartDate(e.target.value)} />
             </Field>
-            <Field label="Travel dates — end">
-              <input type="date" className={inputClass} value={endDate} onChange={(e) => setEndDate(e.target.value)} />
+            <Field label="Travel dates: end">
+              <input type="date" className={inputClass} value={endDate} min={startDate} onChange={(e) => setEndDate(e.target.value)} />
             </Field>
             <div className="sm:col-span-2">
               <Field label="Travel style">
@@ -239,7 +340,7 @@ export default function CreateDiary() {
                     {tags.map((t) => (
                       <span key={t} className="flex items-center gap-1 text-xs bg-teal-50 text-teal-700 px-3 py-1 rounded-full">
                         #{t}
-                        <button onClick={() => setTags(tags.filter((x) => x !== t))} aria-label={`Remove ${t}`}>
+                        <button type="button" onClick={() => setTags(tags.filter((x) => x !== t))} aria-label={`Remove ${t}`}>
                           <X size={11} />
                         </button>
                       </span>
@@ -259,10 +360,13 @@ export default function CreateDiary() {
               e.preventDefault();
               onCoverSelect(e.dataTransfer.files?.[0]);
             }}
+            role="button"
+            tabIndex={0}
+            onKeyDown={(e) => (e.key === "Enter" || e.key === " ") && coverInputRef.current?.click()}
             className="relative rounded-xl border-2 border-dashed border-line hover:border-teal-400 transition-colors cursor-pointer overflow-hidden h-56 flex items-center justify-center bg-paper"
           >
-            {coverImage ? (
-              <img src={coverImage} alt="Cover preview" className="absolute inset-0 w-full h-full object-cover" />
+            {cover.url ? (
+              <img src={cover.url} alt="Cover preview" className="absolute inset-0 w-full h-full object-cover" />
             ) : (
               <div className="text-center text-muted">
                 <ImagePlus size={26} className="mx-auto mb-2" />
@@ -273,33 +377,54 @@ export default function CreateDiary() {
           </div>
         </Section>
 
-        <Section title="Photos" subtitle="Add a few more moments from the trip.">
+        <Section title="Photos" subtitle="Add more moments from the trip. Use the arrows to reorder.">
           <div className="flex flex-wrap gap-3">
-            {photos.map((p) => (
-              <div key={p.id} className="relative w-24 h-24 rounded-lg overflow-hidden group">
-                <img src={p.url} alt="" className="w-full h-full object-cover" />
-                <button
-                  onClick={() => setPhotos(photos.filter((x) => x.id !== p.id))}
-                  className="absolute top-1 right-1 w-5 h-5 bg-black/60 text-white rounded-full flex items-center justify-center opacity-0 group-hover:opacity-100"
-                >
-                  <X size={11} />
-                </button>
+            {photos.map((p, i) => (
+              <div key={p.id} className="relative w-28 h-28 rounded-lg overflow-hidden group">
+                <img src={p.url} alt={`Trip photo ${i + 1}`} className="w-full h-full object-cover" />
+                <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex flex-col items-center justify-between p-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setPhotos(photos.filter((x) => x.id !== p.id))}
+                    className="self-end w-5 h-5 bg-white/90 rounded-full flex items-center justify-center"
+                    aria-label="Remove photo"
+                  >
+                    <X size={11} />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCover({ file: p.file, url: p.url })}
+                    className="text-[10px] bg-white/90 rounded-full px-2 py-0.5 flex items-center gap-1"
+                  >
+                    <Star size={10} /> Cover
+                  </button>
+                  <div className="flex gap-1">
+                    <button type="button" onClick={() => movePhoto(i, -1)} className="w-5 h-5 bg-white/90 rounded-full flex items-center justify-center" aria-label="Move earlier">
+                      <ArrowLeft size={11} />
+                    </button>
+                    <button type="button" onClick={() => movePhoto(i, 1)} className="w-5 h-5 bg-white/90 rounded-full flex items-center justify-center" aria-label="Move later">
+                      <ArrowRight size={11} />
+                    </button>
+                  </div>
+                </div>
               </div>
             ))}
             <button
+              type="button"
               onClick={() => photosInputRef.current?.click()}
-              className="w-24 h-24 rounded-lg border-2 border-dashed border-line hover:border-teal-400 flex items-center justify-center text-muted"
+              className="w-28 h-28 rounded-lg border-2 border-dashed border-line hover:border-teal-400 flex items-center justify-center text-muted"
+              aria-label="Add photos"
             >
               <Plus size={20} />
             </button>
-            <input ref={photosInputRef} type="file" accept="image/*" multiple hidden onChange={(e) => onPhotosSelect(e.target.files)} />
+            <input ref={photosInputRef} type="file" accept="image/*" multiple hidden onChange={(e) => { onPhotosSelect(e.target.files); e.target.value = ""; }} />
           </div>
         </Section>
 
         <Section title="Story" subtitle="What happened? How did it feel?">
           <div className="flex items-center gap-1 mb-3 text-muted">
             {[Bold, Italic, Heading2, Quote, ImageIcon].map((Icon, i) => (
-              <button key={i} type="button" className="w-8 h-8 rounded-md hover:bg-paper flex items-center justify-center">
+              <button key={i} type="button" className="w-8 h-8 rounded-md hover:bg-paper flex items-center justify-center" tabIndex={-1} aria-hidden="true">
                 <Icon size={15} />
               </button>
             ))}
@@ -322,7 +447,7 @@ export default function CreateDiary() {
                     <GripVertical size={14} className="text-muted" /> Day {i + 1}
                   </span>
                   {days.length > 1 && (
-                    <button onClick={() => removeDay(day.id)} className="text-xs text-muted hover:text-clay-500">
+                    <button type="button" onClick={() => removeDay(day.id)} className="text-xs text-muted hover:text-clay-500">
                       Remove
                     </button>
                   )}
@@ -342,7 +467,7 @@ export default function CreateDiary() {
               </div>
             ))}
           </div>
-          <button onClick={addDay} className="mt-4 flex items-center gap-1.5 text-sm text-teal-600 font-medium hover:text-teal-700">
+          <button type="button" onClick={addDay} className="mt-4 flex items-center gap-1.5 text-sm text-teal-600 font-medium hover:text-teal-700">
             <Plus size={15} /> Add another day
           </button>
         </Section>
@@ -363,19 +488,20 @@ export default function CreateDiary() {
               {places.map((p) => (
                 <li key={p} className="flex items-center gap-1 text-xs bg-paper border border-line px-3 py-1.5 rounded-full">
                   {p}
-                  <button onClick={() => setPlaces(places.filter((x) => x !== p))}><X size={11} /></button>
+                  <button type="button" onClick={() => setPlaces(places.filter((x) => x !== p))} aria-label={`Remove ${p}`}><X size={11} /></button>
                 </li>
               ))}
             </ul>
           )}
         </Section>
 
-        <Section title="Budget" subtitle="Optional — helps other travelers plan.">
+        <Section title="Budget" subtitle="Optional. Helps other travelers plan.">
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-4">
             {Object.keys(budget).map((key) => (
               <Field key={key} label={key.charAt(0).toUpperCase() + key.slice(1)}>
                 <input
                   type="number"
+                  min="0"
                   className={inputClass}
                   value={budget[key]}
                   onChange={(e) => setBudget({ ...budget, [key]: e.target.value })}
@@ -402,7 +528,7 @@ export default function CreateDiary() {
               {tips.map((t) => (
                 <li key={t} className="flex items-center justify-between text-sm bg-paper border border-line px-3 py-2 rounded-lg">
                   {t}
-                  <button onClick={() => setTips(tips.filter((x) => x !== t))}><X size={13} /></button>
+                  <button type="button" onClick={() => setTips(tips.filter((x) => x !== t))} aria-label="Remove tip"><X size={13} /></button>
                 </li>
               ))}
             </ul>
@@ -415,9 +541,13 @@ export default function CreateDiary() {
       </div>
 
       <div className="sticky bottom-4 mt-10 bg-white/95 backdrop-blur-sm border border-line rounded-2xl shadow-lift p-4 flex flex-wrap items-center justify-end gap-3">
-        <Button variant="ghost" onClick={handleSaveDraft}>Save Draft</Button>
-        <Button variant="secondary" onClick={() => showToast("Preview coming right up", "info")}>Preview</Button>
-        <Button variant="amber" onClick={handlePublish}>Publish Diary</Button>
+        {keepStatus === "draft" && (
+          <Button variant="ghost" onClick={handleSaveDraft} disabled={busy}>Save Draft</Button>
+        )}
+        <Button variant="secondary" onClick={handlePreview} disabled={busy}>Preview</Button>
+        <Button variant="amber" onClick={handlePublish} disabled={busy}>
+          {busy ? "Saving..." : keepStatus === "published" ? "Update Diary" : "Publish Diary"}
+        </Button>
       </div>
     </div>
   );

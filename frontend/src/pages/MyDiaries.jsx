@@ -29,8 +29,8 @@ function Row({ diary, onDelete }) {
         </p>
         <div className="flex items-center gap-4 mt-2 text-xs text-muted">
           <span className="flex items-center gap-1"><Eye size={12} /> {formatCompactNumber(diary.views || 0)}</span>
-          <span className="flex items-center gap-1"><Heart size={12} /> {formatCompactNumber(diary.likes || 0)}</span>
-          <span className="flex items-center gap-1"><Bookmark size={12} /> {formatCompactNumber(diary.saves || 0)}</span>
+          <span className="flex items-center gap-1"><Heart size={12} /> {formatCompactNumber(diary.likesTotal || 0)}</span>
+          <span className="flex items-center gap-1"><Bookmark size={12} /> {formatCompactNumber(diary.savesTotal || 0)}</span>
           <span className={`px-2 py-0.5 rounded-full ${diary.status === "published" ? "bg-teal-50 text-teal-700" : "bg-amber-50 text-amber-600"}`}>
             {diary.status === "published" ? "Published" : "Draft"}
           </span>
@@ -45,7 +45,7 @@ function Row({ diary, onDelete }) {
           <Eye size={15} />
         </button>
         <button
-          onClick={() => navigate("/create")}
+          onClick={() => navigate(`/create?edit=${diary.id}`)}
           className="w-9 h-9 rounded-full border border-line flex items-center justify-center hover:border-teal-400"
           aria-label="Edit diary"
         >
@@ -64,7 +64,7 @@ function Row({ diary, onDelete }) {
 }
 
 export default function MyDiaries() {
-  const { myDiaries, deleteMyDiary } = useApp();
+  const { myDiaries, deleteDiary, showToast } = useApp();
   const [tab, setTab] = useState("published");
   const [pendingDelete, setPendingDelete] = useState(null);
 
@@ -119,8 +119,12 @@ export default function MyDiaries() {
               <Button
                 variant="primary"
                 className="!bg-clay-500 hover:!bg-clay-500/90"
-                onClick={() => {
-                  deleteMyDiary(pendingDelete);
+                onClick={async () => {
+                  try {
+                    await deleteDiary(pendingDelete);
+                  } catch (err) {
+                    showToast(err.message, "info");
+                  }
                   setPendingDelete(null);
                 }}
               >
