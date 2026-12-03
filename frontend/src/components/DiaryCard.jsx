@@ -4,13 +4,15 @@ import { motion } from "framer-motion";
 import { MapPin } from "lucide-react";
 import SaveButton from "./SaveButton";
 import LikeButton from "./LikeButton";
-import { getUserById, currentUser } from "../data/users";
+import { GUEST } from "../utils/mappers";
 
-export default function DiaryCard({ diary, index = 0 }) {
-  const author = getUserById(diary.authorId) || currentUser;
-  const height = diary.coverHeight || 320;
 const FALLBACK_IMG =
   "https://images.unsplash.com/photo-1506905925346-21bda4d32df4?w=1200&auto=format&fit=crop";
+
+export default function DiaryCard({ diary, index = 0 }) {
+  const author = diary.author || GUEST;
+  const height = diary.coverHeight || 320;
+
   return (
     <motion.article
       initial={{ opacity: 0, y: 18 }}

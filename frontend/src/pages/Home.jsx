@@ -5,11 +5,12 @@ import { ArrowRight, Compass, PenLine } from "lucide-react";
 import Button from "../components/Button";
 import DiaryCard from "../components/DiaryCard";
 import DestinationCard from "../components/DestinationCard";
+import { MasonrySkeleton } from "../components/LoadingSkeleton";
 import { useApp } from "../context/AppContext";
 import { destinations } from "../data/destinations";
 
 export default function Home() {
-  const { allDiaries } = useApp();
+  const { allDiaries, diariesLoading } = useApp();
   const featured = allDiaries.slice(0, 8);
   const topDestinations = destinations.slice(0, 6);
 
@@ -102,11 +103,17 @@ export default function Home() {
             View all <ArrowRight size={14} />
           </Link>
         </div>
-        <div className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 gap-5">
-          {featured.map((diary, i) => (
-            <DiaryCard diary={diary} key={diary.id} index={i} />
-          ))}
-        </div>
+        {diariesLoading ? (
+          <MasonrySkeleton count={8} />
+        ) : featured.length === 0 ? (
+          <p className="text-muted py-10">No stories yet. Be the first to share one.</p>
+        ) : (
+          <div className="columns-1 sm:columns-2 lg:columns-3 xl:columns-4 gap-5">
+            {featured.map((diary, i) => (
+              <DiaryCard diary={diary} key={diary.id} index={i} />
+            ))}
+          </div>
+        )}
       </section>
 
       {/* DESTINATIONS */}

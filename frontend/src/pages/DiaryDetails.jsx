@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { motion } from "framer-motion";
 import { MapPin, Share2, Calendar, Clock, Wallet, Tag as TagIcon } from "lucide-react";
@@ -13,18 +13,48 @@ import PhotoGallery from "../components/PhotoGallery";
 import CommentSection from "../components/CommentSection";
 import DiaryMasonryGrid from "../components/DiaryMasonryGrid";
 import EmptyState from "../components/EmptyState";
+import { CardSkeleton } from "../components/LoadingSkeleton";
 import { useApp } from "../context/AppContext";
-import { getUserById, currentUser } from "../data/users";
+import { api } from "../utils/api";
+import { GUEST, normalizeDiary } from "../utils/mappers";
 import { formatDateShort, formatCompactNumber } from "../utils/format";
 import { Compass } from "lucide-react";
 
 export default function DiaryDetails() {
   const { id } = useParams();
-  const { allDiaries } = useApp();
+  const { allDiaries, currentUser } = useApp();
   const [shareOpen, setShareOpen] = useState(false);
-  const diary = allDiaries.find((d) => d.id === id);
+  const [rawDiary, setRawDiary] = useState(null);
+  const [status, setStatus] = useState("loading"); // loading | ok | missing
 
-  if (!diary) {
+  // Fetching a single diary also counts one view on the server.
+  useEffect(() => {
+    let cancelled = false;
+    setStatus("loading");
+    api
+      .get(`/diaries/${id}`)
+      .then((d) => {
+        if (cancelled) return;
+        setRawDiary(d);
+        setStatus("ok");
+      })
+      .catch(() => !cancelled && setStatus("missing"));
+    return () => {
+      cancelled = true;
+    };
+  }, [id]);
+
+  const diary = useMemo(() => normalizeDiary(rawDiary, currentUser.id), [rawDiary, currentUser.id]);
+
+  if (status === "loading") {
+    return (
+      <div className="max-w-3xl mx-auto px-5 py-16" aria-busy="true">
+        <CardSkeleton height={320} />
+      </div>
+    );
+  }
+
+  if (status === "missing" || !diary) {
     return (
       <div className="max-w-3xl mx-auto px-5 py-24">
         <EmptyState
@@ -41,9 +71,9 @@ export default function DiaryDetails() {
     );
   }
 
-  const author = getUserById(diary.authorId) || currentUser;
+  const author = diary.author || GUEST;
 
-  const allPhotos = (diary.days || []).flatMap((d) => d.photos || []);
+  const allPhotos = [...(diary.days || []).flatMap((d) => d.photos || []), ...(diary.gallery || [])];
   const related = allDiaries
     .filter((d) => d.id !== diary.id && d.destination === diary.destination)
     .slice(0, 4);
@@ -66,9 +96,11 @@ export default function DiaryDetails() {
                 <img src={author.avatar} alt={author.name} className="w-9 h-9 rounded-full object-cover ring-2 ring-white/40" />
                 <div>
                   <p className="text-sm font-medium">by {author.name}</p>
-                  <p className="text-xs text-white/70">
-                    {formatDateShort(diary.travelDates?.start)} — {formatDateShort(diary.travelDates?.end)}
-                  </p>
+                  {diary.travelDates?.start && diary.travelDates?.end && (
+                    <p className="text-xs text-white/70">
+                      {formatDateShort(diary.travelDates.start)} — {formatDateShort(diary.travelDates.end)}
+                    </p>
+                  )}
                 </div>
               </div>
             </motion.div>
@@ -127,6 +159,11 @@ export default function DiaryDetails() {
 
         {/* STORY */}
         <div className="max-w-prose2 mx-auto">
+          {diary.story && (
+            <section className="mb-14">
+              <p className="text-ink/80 leading-[1.85] whitespace-pre-line">{diary.story}</p>
+            </section>
+          )}
           {(diary.days || []).map((section, i) => (
             <motion.section
               key={i}

@@ -3,10 +3,11 @@ import { useSearchParams } from "react-router-dom";
 import SearchBar from "../components/SearchBar";
 import FilterBar from "../components/FilterBar";
 import DiaryMasonryGrid from "../components/DiaryMasonryGrid";
+import { MasonrySkeleton } from "../components/LoadingSkeleton";
 import { useApp } from "../context/AppContext";
 
 export default function Explore() {
-  const { allDiaries } = useApp();
+  const { allDiaries, diariesLoading } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const destinationParam = searchParams.get("destination") || "";
   const [query, setQuery] = useState("");
@@ -77,7 +78,7 @@ export default function Explore() {
       </div>
 
       <div className="mt-9">
-        <DiaryMasonryGrid diaries={results} />
+        {diariesLoading ? <MasonrySkeleton count={8} /> : <DiaryMasonryGrid diaries={results} />}
       </div>
     </div>
   );
