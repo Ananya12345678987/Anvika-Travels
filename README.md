@@ -1,3 +1,12 @@
+## Live demo
+
+- Website: https://anvika-travels.vercel.app
+- API: https://anvika-travels.onrender.com/api/health
+
+The API runs on Render's free plan, so the first visit after a quiet period can take
+about a minute to load.
+
+Demo login: `ananyarao@seed.traveldiaries.example` / `password123`
 # Travel Diaries
 
 A travel storytelling site: people write up their trips with photos, day-by-day stories,
